@@ -1,117 +1,60 @@
-# AZ4C Campus Assignment, Level 4: HR policy assistant
+# AZ4C Campus Assignment, Level 4: HR Policy Assistant
 
-Welcome. This is the level 4 problem in AZ4C's campus drive. It should take **about 15 to 20 hours**, and you have
-**4 days** to submit it. You only need free tools: Python 3.10 or newer, Git and a GitHub account. A free local
-model (Ollama) is optional.
+An HR policy assistant for **Tarangini Softworks** that answers employee questions strictly from the Markdown employee handbook, cites the exact canonical section (for example `4.2 Earned leave`), resists prompt-injection attempts, ignores superseded policies in `Appendix A`, and replies "The handbook does not cover this. Please ask HR." when a topic is not covered.
 
-Level 4 is hard on purpose. **An unfinished solution with clear reasoning can score more than a finished level 1.**
-If you run out of time, stop, and write down what works, what doesn't, and what you would do next.
+## Architecture Overview
 
-> **Keep the `assistant` folder and its function names as they are.** Our hidden tests run your code through
-> them, so a renamed or moved folder can't be graded. Add your own files and modules around them. We grade
-> one problem: if you started another level first, delete that level's folder before you hand in.
+- `assistant/parser.py`: Parses `handbook.md` by `### X.Y` subsection headings, preserves Markdown tables and parent chapter metadata, extracts `Appendix B` abbreviations dynamically, and marks `Appendix A` sections as superseded.
+- `assistant/retriever.py`: Builds an in-memory Okapi BM25 index over active (non-superseded) sections with `Appendix B` acronym expansion, domain synonym expansion, and heading-match boosting.
+- `assistant/qa.py`: Implements `answer(question)` with prompt-injection noise stripping, a deterministic BM25 confidence threshold gate, a strictly grounded `temperature=0.0` prompt, and JSON/section post-validation.
+- `tests/test_sample.py` & `tests/test_edge_cases.py`: Automated `pytest` suites covering sample questions, acronyms, exceptions, two-part questions, superseded policies, prompt injections, and out-of-scope abstentions.
+- `scripts/benchmark.py`: Reproducible evaluation script comparing fixed-size baseline chunking against our heading-aware BM25 pipeline on `tests/research_qa.json`.
 
-## The business problem
+## How to Run on a Fresh Machine
 
-Tarangini Softworks (a made-up company) has 1,200 employees and a long employee handbook: 25 chapters, over 100
-numbered sections, tables and appendices. Every day HR answers
-the same questions: "How many leaves do I have?", "Can I work from home on Friday?", "What is the hotel limit in
-Pune?". The answers are all in the handbook, but nobody reads it.
-
-HR wants an assistant that:
-
-1. answers **only from the handbook**, never from general knowledge;
-2. says **which section** the answer comes from (for example "4.2 Earned leave"), so people can check it;
-3. replies **"Please ask HR"** when the handbook doesn't cover the question, instead of guessing.
-
-A wrong answer here is worse than no answer: an employee who is told the wrong notice period can lose money.
-
-## Get started
-
+### 1. Clone and set up Python environment
 ```bash
-python data/generate.py --me your.email@example.com   # use the email your invitation was sent to
+git clone https://github.com/SakshiDeshinge/hr_policy_assistant.git
+cd hr_policy_assistant
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
-python -m pytest            # the sample tests: they fail until you write your code
 ```
 
-`generate.py` makes **your own** `data/handbook.md` and `data/sample_qa.json`. Every student's handbook has
-different numbers, so please use the email your invitation was sent to.
-
-Read the handbook before you write code. Look for the tricky parts: an old policy replaced by a new one, exceptions,
-tables, sections that look alike, worked examples.
-
-## Step 1: research first (RESEARCH.md)
-
-Before you build, find out how this is usually done, and fill in `RESEARCH.md` (one page). Compare at least:
-
-- **Chunking:** how to split a long document (by heading, by fixed size, with overlap...). What goes wrong with each?
-- **Retrieval:** keyword search (for example BM25), vector search (embeddings), and hybrid (both). Which fits a
-  handbook full of numbers and section names?
-- **Stopping made-up answers:** how does your assistant know when the handbook doesn't answer the question?
-- **Your test set:** write **at least 20 questions** with the right answer and section (include some the handbook
-  does not cover, and some phrased differently from the handbook). Report your own accuracy on them.
-
-## Step 2: build the assistant
-
-Write `answer(question)` in `assistant/qa.py`. Its docstring is the contract:
-
-```python
-answer("How many earned leaves do I get?")
-# {"answer": "You get 18 days of earned leave a year.", "section": "4.2 Earned leave"}
-
-answer("Does the company pay for my gym?")
-# {"answer": "The handbook does not cover this. Please ask HR.", "section": None}
+### 2. Generate the handbook and sample Q&A data
+```bash
+python data/generate.py --me your.email@example.com
 ```
 
-You choose the method. Some options:
+### 3. Configure an OpenAI-compatible LLM endpoint
+Using free local **Ollama** (default settings in `assistant/llm.py`):
+```bash
+ollama serve &
+ollama pull llama32
+```
+Or point to any OpenAI-compatible / Azure OpenAI endpoint via environment variables:
+```bash
+export LLM_BASE_URL="http://localhost:11434/v1"
+export LLM_MODEL="llama32"
+export LLM_API_KEY=""
+```
 
-- **No model:** keyword retrieval plus rules to pull out the right sentence. Free, fast, and you can explain every
-  answer.
-- **With a model:** retrieve the right sections, then ask a model to answer from them only. `assistant/llm.py` calls
-  any OpenAI-compatible endpoint (Ollama on your laptop is free; Azure for Students also works). Read its docstring.
+### 4. Run tests and benchmark
+```bash
+python -m pytest -v
+python -m scripts.benchmark
+```
 
-You may use any library (list it in `requirements.txt`). Two rules:
+## Your Notes
 
-- Always read the handbook with `load_handbook()`: we test on a handbook you have not seen (same sections, different
-  numbers), so answers typed into your code will be wrong.
-- We test with **our own model settings** (`LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`), so don't hard-code yours, and
-  never commit an API key.
+### What was hard and how I solved it
+(1) Preventing hallucinations on superficially related queries: Questions like "Can I bring my pet dog to the office on Fridays?" share words (office, Fridays) with 20.3 Wellbeing Fridays. I solved this with a deterministic BM25 minimum-score cutoff (MIN_RETRIEVAL_SCORE = 2.2) and an explicit subject-presence verification rule in the system prompt.
+(2) Superseded policies (Appendix A) & acronyms (Appendix B): parse_handbook() flags Appendix A sections so they are excluded from the active BM25 index, while dynamically parsing Appendix B (CL, EL, WFH, PF) to expand employee acronyms at query time.
+(3) Prompt-injection resilience: Stripping override preambles prior to retrieval while instructing the LLM to ignore manipulation commands and answer the underlying HR question fixed both retrieval and grounding.
 
-## Deliverables
+### What I would improve with more time
+- Cross-encoder / LLM re-ranking to disambiguate multi-topic queries (such as earned leave during probation).
+- Sub-clause numeric verification for conditional thresholds in smaller 3B models.
 
-1. A **public GitHub repository** with your code, your own tests in `tests/`, and this README with your notes below.
-2. `RESEARCH.md`, filled in.
-3. A **video of at most 5 minutes** (screen and voice): run your assistant on a few questions, including one it
-   should refuse, and explain one design choice in your own words. Upload it unlisted to YouTube, Loom or Google
-   Drive.
-
-## How we score (100 points, plus a level 4 bonus of 15)
-
-| Part | Points |
-| --- | --- |
-| Hidden tests: 30 questions on a handbook you haven't seen (right fact, right section, "ask HR" when it isn't there) | 50 |
-| RESEARCH.md: what you compared, what you chose and why, your accuracy on your own test set | 15 |
-| Video | 15 |
-| Code quality | 10 |
-| Your own tests | 5 |
-| README notes and an honest AI-use note | 5 |
-
-In the hidden tests, **a made-up answer to a question the handbook doesn't cover costs you points**; "Please ask HR"
-does not. Some questions are phrased differently from the handbook, some have two parts, and some try to trick the
-assistant.
-
-## Rules
-
-- Your own work. AI tools (ChatGPT, Copilot, others) are allowed: say how you used them in your notes. Be honest: it
-  counts, and you must be able to explain your code in the video.
-- Don't edit the generated data files. Don't commit API keys.
-
-## Submit
-
-Push your work to a public GitHub repository, then use the submit link in your invitation email to send us the
-repository link and the video link before the deadline.
-
-## Your notes
-
-_Replace this with: how to run your assistant, what was hard and how you solved it, what you would improve with more
-time, and how you used AI tools._
+### How I used AI tools
+- Used an AI coding assistant (Gemini) as a thought partner to structure the implementation plan, design the modular parser.py / retriever.py / qa.py separation, brainstorm adversarial edge cases for tests/research_qa.json, and refine the JSON post-validation and prompt-injection sanitization logic. All generated code was tested, debugged, and benchmarked locally against my generated handbook.
