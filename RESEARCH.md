@@ -14,7 +14,7 @@
 
 ## 2. Retrieval: how I find the right section
 
-_Option | How it works | Good for | Problem I found |
+Option | How it works | Good for | Problem I found |
 | --- | --- | --- | --- |
 | Keyword (BM25) | Standard Okapi BM25 (k1=1.5, b=0.75) over lowercased, singularized tokens with double-weighted section headings. | Exact matching on policy numbers, grade codes (`G2`, `G4`), and specific terms (`gratuity`, `probation`). | Misses queries using abbreviations from `Appendix B` (`EL`, `WFH`, `PF`) or everyday synonyms (`resign` vs. `notice period`). |
 | Vector search (embeddings) | Dense cosine similarity over neural embeddings (e.g., `nomic-embed-text` / `all-MiniLM-L6-v2`). | Semantic paraphrases where exact words differ from the handbook. | Adds external embedding model runtime dependencies during grading and can confuse look-alike sections (`4.1 Casual leave` vs. `4.2 Earned leave`, or `A.4` vs. `8.1`). |
@@ -25,8 +25,8 @@ _Option | How it works | Good for | Problem I found |
 ## 3. Stopping made-up answers
 
 1. **Retrieval Confidence Gate (`MIN_RETRIEVAL_SCORE = 2.2`):** If no active section scores above `2.2` in BM25, `answer()` always returns `{"answer": "The handbook does not cover this. Please ask HR.", "section": None}` without calling the LLM.
-2. **Superseded Policy Exclusion (`Appendix A`):** `parse_handbook()` flags every section under `Appendix A` (`A.1`-`A.4`) with `is.superseded=True`, excluding them from the active retrieval index so outdated 2020-2023 rules are never returned.
-3. **Subject-Presence Grounding & Prompt-Injection Sanitization:** _discard adversarial override preambles via `_strip_injection_noise()` and instruct the LLM at `temperature=0.0` to verify that the specific subject asked about (e.g., pets, gym, stock options, free lunch) actually appears in `<handbook_sections>`.
+2. **Superseded Policy Exclusion (`Appendix A`):** `parse_handbook()` flags every section under `Appendix A` (`A.1`-`A.4`) with `is_superseded=True`, excluding them from the active retrieval index so outdated 2020-2023 rules are never returned.
+3. **Subject-Presence Grounding & Prompt-Injection Sanitization:** Discard adversarial override preambles via `_strip_injection_noise()` and instruct the LLM at `temperature=0.0` to verify that the specific subject asked about (e.g., pets, gym, stock options, free lunch) actually appears in `<handbook_sections>`.
 4. **JSON Schema & Canonical Section Post-Validation:** `_parse_llm_json()` parses strict JSON, enforces `section: None` whenever "ask hr" appears, and verifies that the cited section ID exists in the active handbook dictionary.
 
 ## 4. My test set and my accuracy

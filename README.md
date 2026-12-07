@@ -30,12 +30,12 @@ python data/generate.py --me your.email@example.com
 Using free local **Ollama** (default settings in `assistant/llm.py`):
 ```bash
 ollama serve &
-ollama pull llama32
+ollama pull llama3.2
 ```
 Or point to any OpenAI-compatible / Azure OpenAI endpoint via environment variables:
 ```bash
 export LLM_BASE_URL="http://localhost:11434/v1"
-export LLM_MODEL="llama32"
+export LLM_MODEL="llama3.2"
 export LLM_API_KEY=""
 ```
 
